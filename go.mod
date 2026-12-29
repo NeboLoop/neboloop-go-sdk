@@ -5,7 +5,7 @@ go 1.25.4
 require (
 	github.com/gobwas/ws v1.4.0
 	github.com/google/uuid v1.6.0
-	github.com/klauspost/compress v1.18.4
+	github.com/klauspost/compress v1.20.2
 )
 
 require (
