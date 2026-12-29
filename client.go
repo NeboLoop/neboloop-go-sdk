@@ -21,6 +21,9 @@ import (
 	"github.com/NeboLoop/neboloop-go-sdk/wire"
 )
 
+// maxDeliverySize is the largest message accepted from the gateway, decompressed.
+const maxDeliverySize = 16 << 20
+
 // Config holds connection parameters.
 type Config struct {
 	Endpoint      string        // WebSocket URL (e.g. "ws://localhost:9000")
@@ -509,7 +512,7 @@ func (c *Client) readLoop() {
 		}
 
 		if h.IsCompressed() {
-			decompressed, err := frame.Decompress(payload)
+			decompressed, err := frame.Decompress(payload, maxDeliverySize)
 			if err != nil {
 				continue
 			}

@@ -3,8 +3,11 @@ package frame
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func TestRoundTrip(t *testing.T) {
@@ -166,12 +169,69 @@ func TestCompression(t *testing.T) {
 	}
 
 	// Decompress and verify
-	decompressed, err := Decompress(result)
+	decompressed, err := Decompress(result, len(large))
 	if err != nil {
 		t.Fatalf("decompress: %v", err)
 	}
 	if !bytes.Equal(decompressed, large) {
 		t.Error("decompressed data doesn't match original")
+	}
+}
+
+func TestDecompressLimit(t *testing.T) {
+	// A streaming encoder records its window, not the payload's size.
+	stream := func(payload []byte) []byte {
+		var b bytes.Buffer
+		w, err := zstd.NewWriter(&b, zstd.WithWindowSize(512<<10))
+		if err != nil {
+			t.Fatal(err)
+		}
+		half := len(payload) / 2
+		for _, p := range [][]byte{payload[:half], payload[half:]} {
+			if _, err := w.Write(p); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	sized := func(payload []byte) []byte {
+		out, ok := Compress(payload)
+		if !ok {
+			t.Fatal("payload did not compress")
+		}
+		return out
+	}
+
+	for name, compress := range map[string]func([]byte) []byte{"sized": sized, "stream": stream} {
+		for _, n := range []int{2_000, 3 << 20} {
+			payload := bytes.Repeat([]byte("ab"), n/2)
+			data := compress(payload)
+			if got, err := Decompress(data, n); err != nil || !bytes.Equal(got, payload) {
+				t.Errorf("%s, %d bytes at the limit: got %d, %v", name, n, len(got), err)
+			}
+			if _, err := Decompress(data, n-1); !errors.Is(err, zstd.ErrDecoderSizeExceeded) {
+				t.Errorf("%s, %d bytes over the limit: %v", name, n, err)
+			}
+		}
+
+		// Refusing a payload costs memory by the limit, not by its size.
+		data := compress(make([]byte, 64<<20))
+		res := testing.Benchmark(func(b *testing.B) {
+			for range b.N {
+				_, _ = Decompress(data, 64<<10)
+			}
+		})
+		if got := res.AllocedBytesPerOp(); got > 8*minWindow {
+			t.Errorf("%s: refusing a payload allocated %d bytes", name, got)
+		} else {
+			t.Logf("%s: refused %d compressed bytes with %d allocated", name, len(data), got)
+		}
 	}
 }
 
